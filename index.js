@@ -1178,8 +1178,8 @@ async function showVipSection(chat_id, user, showPlanChoices = false) {
         ? `<hr/><h3>${planHeading}</h3><ul>${planLines}</ul>${activeText}`
         : activeText;
     const customLinkFeature = isArabic
-        ? 'رابط مخصص — اضغط هنا لمعرفة المزيد'
-        : 'Custom link — tap for details';
+        ? 'رابط مخصص — <tg-button type="callback_data" style="link" data="custom_link_info">اضغط هنا لمعرفة المزيد</tg-button>'
+        : 'Custom link — <tg-button type="callback_data" style="link" data="custom_link_info">tap for details</tg-button>';
     let vipMessage = isArabic
         ? `<h2>🌟 قسم VIP 🌟</h2><h3>المميزات</h3><ul><li>تصوير فيديو حقيقي 🎥</li><li>تسجيل صوت حقيقي 🎙️</li><li>${customLinkFeature}</li></ul>${planSection}`
         : `<h2>🌟 VIP Section 🌟</h2><h3>Features</h3><ul><li>Real video 🎥</li><li>Real audio recording 🎙️</li><li>${customLinkFeature}</li></ul>${planSection}`;
