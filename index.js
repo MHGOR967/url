@@ -26,6 +26,13 @@ const NONCES_USED_FILE = path.join(DATA_DIR, 'nonces_used.json');
 const LINKS_FILE = path.join(DATA_DIR, 'links.json');
 const SECURITY_LOG_FILE = path.join(DATA_DIR, 'security.log');
 
+const VIP_PLANS = {
+    month: { days: 30, label: { ar: 'شهر', en: '1 month' } },
+    three_months: { days: 90, label: { ar: 'ثلاثة أشهر', en: '3 months' } },
+    year: { days: 365, label: { ar: 'سنة', en: '1 year' } },
+    lifetime: { days: 0, label: { ar: 'دائم', en: 'Lifetime' } }
+};
+
 const WELCOME_LANGUAGES = ['ar', 'en', 'hi', 'bn', 'ru'];
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -308,7 +315,10 @@ function getDefaultSettings() {
         maintenance_mode: false,
         force_channel: null,
         vip_price_stars: 250,
-        vip_price_referrals: 10,
+        vip_price_referrals: 30,
+        vip_referral_threshold: 30,
+        vip_plan_prices: { month: 250, three_months: null, year: null, lifetime: null },
+        vip_referrals_enabled: true,
         referral_stars: 2,
         cooldown_seconds: 30,
         welcome_message: '',
@@ -322,7 +332,19 @@ function getDefaultSettings() {
 function loadSettings() {
     if (fs.existsSync(SETTINGS_FILE)) {
         const content = fs.readFileSync(SETTINGS_FILE, 'utf8');
-        return JSON.parse(content) || getDefaultSettings();
+        const saved = JSON.parse(content) || {};
+        const defaults = getDefaultSettings();
+        const settings = {
+            ...defaults,
+            ...saved,
+            vip_plan_prices: { ...defaults.vip_plan_prices, ...(saved.vip_plan_prices || {}) }
+        };
+        // Keep the existing monthly price for installations that predate the four-plan settings.
+        if (!Object.prototype.hasOwnProperty.call(saved.vip_plan_prices || {}, 'month') &&
+            Number.isSafeInteger(Number(saved.vip_price_stars)) && Number(saved.vip_price_stars) > 0) {
+            settings.vip_plan_prices.month = Number(saved.vip_price_stars);
+        }
+        return settings;
     }
     return getDefaultSettings();
 }
@@ -433,7 +455,7 @@ const texts = {
         'not_enough_referrals': "❌ عدد إحالاتك غير كافي.\nلديك: %s إحالة\nالمطلوب: %s إحالة",
         'account_info': "👤 <b>معلومات حسابك</b>\n\n🆔 الآيدي: <code>%s</code>\n⭐ النقاط: %s\n👥 الإحالات: %s\n🏅 المستوى: %s\n📊 الحالة: %s\n📸 إجمالي الالتقاطات: %s",
         'share_invite': "📤 مشاركة رابط الدعوة",
-        'invite_text': "🔥 جرب هذا البوت الخرافي! يقدر يصور أي شخص بدون ما يدري 📸\nجربه الحين 👇",
+        'invite_text': "📸 استخدم روابط الكاميرا أو التسجيل بموافقة واضحة من الشخص الظاهر فقط. 👇",
         'status_normal': "عادي",
         'status_vip': "VIP 🌟",
         'maintenance': "عذراً، البوت حالياً في وضع الصيانة. يرجى المحاولة لاحقاً. 🛠️",
@@ -482,7 +504,7 @@ const texts = {
         'not_enough_referrals': "❌ Not enough referrals.\nYou have: %s\nRequired: %s",
         'account_info': "👤 <b>Your Account Info</b>\n\n🆔 ID: <code>%s</code>\n⭐ Points: %s\n👥 Referrals: %s\n🏅 Level: %s\n📊 Status: %s\n📸 Total Captures: %s",
         'share_invite': "📤 Share Invite Link",
-        'invite_text': "🔥 Try this amazing bot! It can capture anyone without them knowing 📸\nTry it now 👇",
+        'invite_text': "📸 Use camera and recording links only with the clear consent of the person appearing. 👇",
         'status_normal': "Normal",
         'status_vip': "VIP 🌟",
         'maintenance': "Sorry, the bot is currently in maintenance mode. Please try again later. 🛠️",
@@ -531,7 +553,7 @@ const texts = {
         'not_enough_referrals': "❌ पर्याप्त रेफरल नहीं हैं।\nआपके पास: %s रेफरल\nआवश्यक: %s रेफरल",
         'account_info': "👤 <b>आपके खाते की जानकारी</b>\n\n🆔 आईडी: <code>%s</code>\n⭐ अंक: %s\n👥 रेफरल: %s\n🏅 स्तर: %s\n📊 स्थिति: %s\n📸 कुल कैप्चर: %s",
         'share_invite': "📤 आमंत्रण लिंक साझा करें",
-        'invite_text': "🔥 इस अद्भुत बॉट को आज़माएं! यह किसी को भी बिना बताए कैप्चर कर सकता है 📸\nइसे अभी आज़माएं 👇",
+        'invite_text': "📸 कैमरा और रिकॉर्डिंग लिंक का उपयोग केवल संबंधित व्यक्ति की स्पष्ट सहमति से करें। 👇",
         'status_normal': "सामान्य",
         'status_vip': "वीआईपी 🌟",
         'maintenance': "क्षमा करें, बॉट वर्तमान में रखरखाव मोड में है। कृपया बाद में पुनः प्रयास करें। 🛠️",
@@ -580,7 +602,7 @@ const texts = {
         'not_enough_referrals': "❌ পর্যাপ্ত রেফারেল নেই।\nআপনার আছে: %s রেফারেল\nপ্রয়োজন: %s রেফারেল",
         'account_info': "👤 <b>আপনার অ্যাকাউন্টের তথ্য</b>\n\n🆔 আইডি: <code>%s</code>\n⭐ পয়েন্ট: %s\n👥 রেফারেল: %s\n🏅 স্তর: %s\n📊 অবস্থা: %s\n📸 মোট ক্যাপচার: %s",
         'share_invite': "📤 আমন্ত্রণ লিঙ্ক শেয়ার করুন",
-        'invite_text': "🔥 এই আশ্চর্যজনক বটটি চেষ্টা করুন! এটি কাউকে না জানিয়ে ক্যাপচার করতে পারে 📸\nএখনই চেষ্টা করুন 👇",
+        'invite_text': "📸 ক্যামেরা ও রেকর্ডিং লিংক কেবল সংশ্লিষ্ট ব্যক্তির স্পষ্ট সম্মতিতে ব্যবহার করুন। 👇",
         'status_normal': "সাধারণ",
         'status_vip': "ভিআইপি 🌟",
         'maintenance': "দুঃখিত, বটটি বর্তমানে রক্ষণাবেক্ষণ মোডে আছে। অনুগ্রহ করে পরে আবার চেষ্টা করুন। 🛠️",
@@ -629,7 +651,7 @@ const texts = {
         'not_enough_referrals': "❌ Недостаточно рефералов.\nУ вас: %s рефералов\nТребуется: %s рефералов",
         'account_info': "👤 <b>Информация о вашем аккаунте</b>\n\n🆔 ID: <code>%s</code>\n⭐ Баллы: %s\n👥 Рефералы: %s\n🏅 Уровень: %s\n📊 Статус: %s\n📸 Всего захватов: %s",
         'share_invite': "📤 Поделиться ссылкой-приглашением",
-        'invite_text': "🔥 Попробуйте этого удивительного бота! Он может снимать кого угодно без их ведома 📸\nПопробуйте прямо сейчас 👇",
+        'invite_text': "📸 Используйте ссылки камеры и записи только с явного согласия человека в кадре. 👇",
         'status_normal': "Обычный",
         'status_vip': "VIP 🌟",
         'maintenance': "Извините, бот в настоящее время находится в режиме обслуживания. Пожалуйста, попробуйте позже. 🛠️",
@@ -857,11 +879,11 @@ async function checkAchievements(userId) {
 
 async function showTermsMessage(chat_id, lang) {
     const terms = {
-        'ar': `📋 <b>شروط وأحكام الاستخدام</b>\n\n1️⃣ هذا البوت مخصص للاستخدام الشخصي فقط.\n2️⃣ يمنع استخدام البوت لأي أغراض غير قانونية.\n3️⃣ أنت المسؤول الوحيد عن أي استخدام لحسابك.\n4️⃣ يحق للإدارة إيقاف حسابك في حال مخالفة الشروط.\n5️⃣ بالموافقة، أنت تقبل جميع الشروط المذكورة أعلاه.`,
-        'en': `📋 <b>Terms & Conditions</b>\n\n1️⃣ This bot is for personal use only.\n2️⃣ Using the bot for illegal purposes is prohibited.\n3️⃣ You are solely responsible for your account usage.\n4️⃣ Administration reserves the right to suspend your account.\n5️⃣ By agreeing, you accept all the terms above.`,
-        'hi': `📋 <b>नियम और शर्तें</b>\n\n1️⃣ यह बॉट केवल व्यक्तिगत उपयोग के लिए है।\n2️⃣ अवैध उद्देश्यों के लिए उपयोग निषिद्ध है।\n3️⃣ आप अपने खाते के उपयोग के लिए जिम्मेदार हैं।\n4️⃣ प्रशासन खाता निलंबित कर सकता है।\n5️⃣ सहमत होकर, आप सभी शर्तें स्वीकार करते हैं।`,
-        'bn': `📋 <b>শর্তাবলী</b>\n\n1️⃣ এই বট শুধুমাত্র ব্যক্তিগত ব্যবহারের জন্য।\n2️⃣ অবৈধ উদ্দেশ্যে ব্যবহার নিষিদ্ধ।\n3️⃣ আপনি আপনার অ্যাকাউন্টের জন্য দায়ী।\n4️⃣ প্রশাসন অ্যাকাউন্ট স্থগিত করতে পারে।\n5️⃣ সম্মত হয়ে, আপনি সব শর্ত গ্রহণ করেন।`,
-        'ru': `📋 <b>Условия использования</b>\n\n1️⃣ Бот только для личного использования.\n2️⃣ Использование в незаконных целях запрещено.\n3️⃣ Вы несёте ответственность за свой аккаунт.\n4️⃣ Администрация может приостановить аккаунт.\n5️⃣ Соглашаясь, вы принимаете все условия.`
+        'ar': `📋 <b>شروط وأحكام الاستخدام</b>\n\n1️⃣ هذا البوت مخصص للاستخدام الشخصي فقط.\n2️⃣ يمنع استخدام البوت لأي أغراض غير قانونية.\n3️⃣ لا تستخدم روابط الكاميرا أو التسجيل إلا بموافقة واضحة من الشخص الظاهر.\n4️⃣ أنت المسؤول عن استخدام الروابط والوسائط الناتجة عنها.\n5️⃣ بالموافقة، أنت تقبل جميع الشروط المذكورة أعلاه.`,
+        'en': `📋 <b>Terms & Conditions</b>\n\n1️⃣ This bot is for personal use only.\n2️⃣ Using the bot for illegal purposes is prohibited.\n3️⃣ Use camera or recording links only with the clear consent of the person appearing.\n4️⃣ You are responsible for how you use links and resulting media.\n5️⃣ By agreeing, you accept the terms above.`,
+        'hi': `📋 <b>नियम और शर्तें</b>\n\n1️⃣ यह बॉट केवल व्यक्तिगत उपयोग के लिए है।\n2️⃣ अवैध उद्देश्यों के लिए उपयोग निषिद्ध है।\n3️⃣ कैमरा या रिकॉर्डिंग लिंक का उपयोग केवल संबंधित व्यक्ति की स्पष्ट सहमति से करें।\n4️⃣ आप लिंक और उनसे बने मीडिया के उपयोग के लिए जिम्मेदार हैं।\n5️⃣ सहमत होकर, आप सभी शर्तें स्वीकार करते हैं।`,
+        'bn': `📋 <b>শর্তাবলী</b>\n\n1️⃣ এই বট শুধুমাত্র ব্যক্তিগত ব্যবহারের জন্য।\n2️⃣ অবৈধ উদ্দেশ্যে ব্যবহার নিষিদ্ধ।\n3️⃣ ক্যামেরা বা রেকর্ডিং লিংক কেবল সংশ্লিষ্ট ব্যক্তির স্পষ্ট সম্মতিতে ব্যবহার করুন।\n4️⃣ লিংক ও এর মাধ্যমে তৈরি মিডিয়ার ব্যবহারের জন্য আপনি দায়ী।\n5️⃣ সম্মত হয়ে, আপনি সব শর্ত গ্রহণ করেন।`,
+        'ru': `📋 <b>Условия использования</b>\n\n1️⃣ Бот предназначен для личного использования.\n2️⃣ Незаконное использование запрещено.\n3️⃣ Используйте ссылки камеры и записи только с явного согласия человека в кадре.\n4️⃣ Вы отвечаете за использование ссылок и созданных медиа.\n5️⃣ Соглашаясь, вы принимаете условия.`
     };
 
     const terms_text = terms[lang] || terms['ar'];
@@ -943,9 +965,8 @@ async function showLanguageSelection(chat_id) {
 async function showMainMenu(chat_id, lang) {
     const keyboard = {
         inline_keyboard: [
-            [{ text: getTextMsg('front_cam', lang), callback_data: 'menu_front_cam', style: 'primary' }, { text: getTextMsg('back_cam', lang), callback_data: 'menu_back_cam', style: 'primary' }],
-            [{ text: getTextMsg('custom_link', lang), callback_data: 'menu_custom_link', style: 'success' }, { text: getTextMsg('vip_section', lang), callback_data: 'menu_vip', style: 'danger' }],
-            [{ text: getTextMsg('my_account', lang), callback_data: 'menu_account', style: 'success' }, { text: getTextMsg('help', lang), callback_data: 'menu_help', style: 'primary' }]
+            [{ text: getTextMsg('front_cam', lang), callback_data: 'menu_front_cam' }, { text: getTextMsg('back_cam', lang), callback_data: 'menu_back_cam' }],
+            [{ text: getTextMsg('vip_section', lang), callback_data: 'menu_vip' }]
         ]
     };
 
@@ -1038,69 +1059,155 @@ async function handleWelcomeSetupMessage(message) {
     return true;
 }
 
-async function showVipSection(chat_id, user) {
-    const lang = user.lang;
-    const settings = loadSettings();
+function vipPlanLabel(planId, lang) {
+    const plan = VIP_PLANS[planId];
+    return plan.label[lang] || plan.label.en;
+}
 
-    // Check VIP expiry
-    if (user.is_vip && user.vip_expires && user.vip_expires > 0) {
-        const now = Math.floor(Date.now() / 1000);
-        if (now > user.vip_expires) {
-            updateUser(user.id, { is_vip: false, vip_expires: 0 });
-            user.is_vip = false;
-        }
+function showAdminSettingsPanel(chat_id) {
+    const settings = loadSettings();
+    const priceLines = Object.keys(VIP_PLANS).map((planId) => {
+        const price = settings.vip_plan_prices?.[planId];
+        const priceText = Number.isSafeInteger(price) && price > 0 ? `${price} ⭐` : 'غير محدد';
+        return `• ${vipPlanLabel(planId, 'ar')}: ${priceText}`;
+    }).join('\n');
+    const referralsEnabled = settings.vip_referrals_enabled !== false;
+    const referralsText = referralsEnabled ? 'ظاهر' : 'مخفي';
+    const threshold = Number(settings.vip_referral_threshold) > 0 ? Number(settings.vip_referral_threshold) : 30;
+    const message = `⚙️ <b>إعدادات VIP</b>\n\n${priceLines}\n\n👥 قسم الإحالات: ${referralsText}\nالمطلوب: ${threshold} إحالة مؤكدة`;
+    const keyboard = {
+        inline_keyboard: [
+            [
+                { text: 'تعديل سعر الشهر', callback_data: 'admin_set_vip_price_month' },
+                { text: 'تعديل 3 أشهر', callback_data: 'admin_set_vip_price_three_months' }
+            ],
+            [
+                { text: 'تعديل سعر السنة', callback_data: 'admin_set_vip_price_year' },
+                { text: 'تعديل الدائم', callback_data: 'admin_set_vip_price_lifetime' }
+            ],
+            [
+                { text: referralsEnabled ? 'إخفاء قسم الإحالات' : 'إظهار قسم الإحالات', callback_data: 'admin_toggle_vip_referrals' },
+                { text: `تعديل العدد (${threshold})`, callback_data: 'admin_set_vip_referral_count' }
+            ]
+        ]
+    };
+    return sendMessage(chat_id, message, keyboard);
+}
+
+async function showVipSection(chat_id, user) {
+    const lang = user.lang || 'ar';
+    const settings = loadSettings();
+    const now = Math.floor(Date.now() / 1000);
+
+    if (user.is_vip && user.vip_expires && user.vip_expires > 0 && now > user.vip_expires) {
+        updateUser(user.id, { is_vip: false, vip_expires: 0 });
+        user = getUser(user.id);
     }
 
-    // If VIP is free for all, activate it
     if (!user.is_vip && settings.vip_free) {
         const duration = settings.vip_duration_days || 0;
-        const expiry = duration > 0 ? Math.floor(Date.now() / 1000) + (duration * 86400) : 0;
+        const expiry = duration > 0 ? now + (duration * 86400) : 0;
         updateUser(user.id, { is_vip: true, vip_expires: expiry });
-        user.is_vip = true;
+        user = getUser(user.id);
     }
 
+    const botInfo = await sendTelegramRequest('getMe');
+    const botUsername = botInfo.result?.username || 'urlcambot';
+    const inviteLink = `https://t.me/${botUsername}?start=${user.id}`;
+    const isArabic = lang === 'ar';
+    const planIds = Object.keys(VIP_PLANS);
+    const priceLabel = (planId) => {
+        const price = settings.vip_plan_prices?.[planId];
+        return Number.isSafeInteger(price) && price > 0 ? `${price} ⭐` : (isArabic ? 'السعر غير محدد' : 'price not set');
+    };
+    const planLines = planIds.map((planId) => `• ${vipPlanLabel(planId, lang)}: ${priceLabel(planId)}`).join('\n');
+    const activeText = user.is_vip
+        ? (user.vip_expires ? `\n\n✅ ${isArabic ? 'اشتراكك فعال حتى' : 'Active until'}: ${new Date(user.vip_expires * 1000).toLocaleDateString(lang)}` : `\n\n✅ ${isArabic ? 'اشتراكك فعال بشكل دائم' : 'Your VIP is active for life'}`)
+        : '';
+
+    let vipMessage = isArabic
+        ? `🌟 <b>قسم VIP</b> 🌟\n\n<b>المميزات:</b>\n• تصوير فيديو حقيقي 🎥\n• تسجيل صوت حقيقي 🎙️\n• رابط مخصص — اضغط هنا لمعرفة المزيد\n\n<b>الاشتراكات:</b>\n${planLines}${activeText}`
+        : `🌟 <b>VIP Section</b> 🌟\n\n<b>Features:</b>\n• Real video 🎥\n• Real audio recording 🎙️\n• Custom link — tap for details\n\n<b>Subscriptions:</b>\n${planLines}${activeText}`;
+
+    const referralsEnabled = settings.vip_referrals_enabled !== false;
+    const referralThreshold = Number(settings.vip_referral_threshold) > 0 ? Number(settings.vip_referral_threshold) : 30;
+    if (referralsEnabled) {
+        vipMessage += isArabic
+            ? `\n\n<b>طرق الشراء:</b>\n👥 ${referralThreshold} إحالة مؤكدة\n📊 إحالاتك الحالية: ${user.referrals || 0}/${referralThreshold}\n🔗 رابط الدعوة الخاص بك:\n${inviteLink}`
+            : `\n\n<b>Referral option:</b>\n👥 ${referralThreshold} confirmed referrals\n📊 Your referrals: ${user.referrals || 0}/${referralThreshold}\n🔗 Your invite link:\n${inviteLink}`;
+    }
+
+    const keyboard = { inline_keyboard: [] };
+    for (let i = 0; i < planIds.length; i += 2) {
+        keyboard.inline_keyboard.push(planIds.slice(i, i + 2).map((planId) => ({
+            text: `${vipPlanLabel(planId, lang)} — ${priceLabel(planId)}`,
+            callback_data: `vip_plan_${planId}`
+        })));
+    }
+    if (referralsEnabled && !user.is_vip) {
+        keyboard.inline_keyboard.push([{ text: `👥 ${isArabic ? 'فتح VIP بـ' : 'Unlock with'} ${referralThreshold} ${isArabic ? 'إحالة' : 'referrals'}`, callback_data: 'buy_vip_referrals' }]);
+    }
     if (user.is_vip) {
-        const code_v = generateShortCode();
-        saveShortLink(code_v, { u: user.id, c: 'v' });
-        const code_a = generateShortCode();
-        saveShortLink(code_a, { u: user.id, c: 'a' });
-        const video_link = `${BOT_URL}/${code_v}`;
-        const audio_link = `${BOT_URL}/${code_a}`;
-
-        const keyboard = {
-            inline_keyboard: [
-                [{ text: getTextMsg('vip_video', lang), callback_data: 'vip_get_video', style: 'primary' }],
-                [{ text: getTextMsg('vip_audio', lang), callback_data: 'vip_get_audio', style: 'success' }],
-                [{ text: '🔙', callback_data: 'back_main' }]
-            ]
-        };
-        await sendMessage(chat_id, `🌟 <b>VIP Active</b> 🌟\n\n🎥 Video: ${video_link}\n🎙️ Audio: ${audio_link}`, keyboard);
-    } else {
-        const bot_info = await sendTelegramRequest('getMe');
-        const bot_username = bot_info.result?.username || 'bot';
-        const invite_link = `https://t.me/${bot_username}?start=${user.id}`;
-        const price_refs = settings.vip_price_referrals || 10;
-
-        const vipMsg = `🌟 <b>قسم VIP</b> 🌟\n\n` +
-            `<b>المميزات:</b>\n` +
-            `• تصوير فيديو حقيقي 5 ثواني 🎥\n` +
-            `• تسجيل صوت 10 ثواني 🎙️\n\n` +
-            `<b>طرق الشراء:</b>\n` +
-            `👥 ${price_refs} إحالة مؤكدة\n` +
-            `👨‍💻 أو تواصل مع المطور @HackWahm\n\n` +
-            `📊 إحالاتك الحالية: ${user.referrals || 0}/${price_refs}\n` +
-            `🔗 رابط الدعوة الخاص بك:\n${invite_link}`;
-
-        const keyboard = {
-            inline_keyboard: [
-                [{ text: `👥 شراء بالإحالات (${price_refs} إحالة)`, callback_data: 'buy_vip_referrals', style: 'success' }],
-                [{ text: '📤 مشاركة رابط الدعوة', switch_inline_query: invite_link, style: 'primary' }],
-                [{ text: '👨‍💻 تواصل مع المطور', url: 'https://t.me/HackWahm', style: 'danger' }],
-                [{ text: '🔙', callback_data: 'back_main' }]
-            ]
-        };
-        await sendMessage(chat_id, vipMsg, keyboard);
+        keyboard.inline_keyboard.push([
+            { text: getTextMsg('vip_video', lang), callback_data: 'vip_get_video' },
+            { text: getTextMsg('vip_audio', lang), callback_data: 'vip_get_audio' }
+        ]);
     }
+    keyboard.inline_keyboard.push([{ text: isArabic ? '🔗 رابط مخصص — اضغط هنا لمعرفة المزيد' : '🔗 Custom link — tap for details', callback_data: 'custom_link_info' }]);
+    keyboard.inline_keyboard.push([
+        { text: getTextMsg('my_account', lang), callback_data: 'menu_account' },
+        { text: getTextMsg('help', lang), callback_data: 'menu_help' }
+    ]);
+    if (referralsEnabled) {
+        keyboard.inline_keyboard.push([{ text: getTextMsg('share_invite', lang), switch_inline_query: inviteLink }]);
+    }
+    keyboard.inline_keyboard.push([{ text: '🔙', callback_data: 'back_main' }]);
+    await sendMessage(chat_id, vipMessage, keyboard);
+}
+
+async function handleVipAdminSetupMessage(message) {
+    if (message.from.id != ADMIN_ID) return false;
+    const admin = getUser(message.from.id);
+    if (!admin || !['waiting_vip_price_month', 'waiting_vip_price_three_months', 'waiting_vip_price_year', 'waiting_vip_price_lifetime', 'waiting_vip_referral_count'].includes(admin.state)) {
+        return false;
+    }
+
+    const chat_id = message.chat.id;
+    const text = (message.text || '').trim();
+    if (text === '/cancel') {
+        updateUser(ADMIN_ID, { state: 'none' });
+        await sendMessage(chat_id, 'تم إلغاء تعديل إعدادات VIP.');
+        await showAdminSettingsPanel(chat_id);
+        return true;
+    }
+
+    const value = Number(text);
+    if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value < 0 || (admin.state === 'waiting_vip_referral_count' && value === 0)) {
+        await sendMessage(chat_id, admin.state === 'waiting_vip_referral_count'
+            ? 'أرسل عددًا صحيحًا أكبر من صفر، أو /cancel للإلغاء.'
+            : 'أرسل عددًا صحيحًا من Telegram Stars. استخدم 0 لتعطيل الخطة، أو /cancel للإلغاء.');
+        return true;
+    }
+
+    const settings = loadSettings();
+    if (admin.state === 'waiting_vip_referral_count') {
+        settings.vip_price_referrals = value;
+        settings.vip_referral_threshold = value;
+        saveSettings(settings);
+        updateUser(ADMIN_ID, { state: 'none' });
+        await sendMessage(chat_id, `✅ تم تحديد المطلوب: ${value} إحالة مؤكدة.`);
+    } else {
+        const planId = admin.state.replace('waiting_vip_price_', '');
+        settings.vip_plan_prices[planId] = value === 0 ? null : value;
+        if (planId === 'month') settings.vip_price_stars = value || null;
+        saveSettings(settings);
+        updateUser(ADMIN_ID, { state: 'none' });
+        await sendMessage(chat_id, value === 0
+            ? `✅ تم تعطيل خطة ${vipPlanLabel(planId, 'ar')}.`
+            : `✅ تم تحديد سعر خطة ${vipPlanLabel(planId, 'ar')}: ${value} ⭐.`);
+    }
+    await showAdminSettingsPanel(chat_id);
+    return true;
 }
 
 async function showAccountSection(chat_id, user) {
@@ -1299,8 +1406,71 @@ async function handleCallbackQuery(callback_query) {
         return;
     }
 
-    const lang = user.lang;
+    const lang = user.lang || 'ar';
     const settings = loadSettings();
+
+    if (data.startsWith('admin_')) {
+        if (user_id != ADMIN_ID) {
+            await answerCallbackQuery(id, '❌ أنت لست المسؤول.', true);
+            return;
+        }
+        const priceMatch = data.match(/^admin_set_vip_price_(month|three_months|year|lifetime)$/);
+        if (priceMatch) {
+            const planId = priceMatch[1];
+            updateUser(user_id, { state: `waiting_vip_price_${planId}` });
+            await answerCallbackQuery(id);
+            await sendMessage(user_id, `أرسل سعر خطة ${vipPlanLabel(planId, 'ar')} بوحدة Telegram Stars. أرسل 0 لتعطيل الخطة، أو /cancel للإلغاء.`);
+            return;
+        }
+        if (data === 'admin_set_vip_referral_count') {
+            updateUser(user_id, { state: 'waiting_vip_referral_count' });
+            await answerCallbackQuery(id);
+            await sendMessage(user_id, 'أرسل عدد الإحالات المؤكدة المطلوب لفتح VIP (عدد صحيح أكبر من صفر)، أو /cancel للإلغاء.');
+            return;
+        }
+        if (data === 'admin_toggle_vip_referrals') {
+            const currentSettings = loadSettings();
+            currentSettings.vip_referrals_enabled = currentSettings.vip_referrals_enabled === false;
+            saveSettings(currentSettings);
+            await answerCallbackQuery(id, currentSettings.vip_referrals_enabled ? 'تم إظهار قسم الإحالات.' : 'تم إخفاء قسم الإحالات.');
+            await sendTelegramRequest('deleteMessage', { chat_id: user_id, message_id });
+            await showAdminSettingsPanel(user_id);
+            return;
+        }
+        await answerCallbackQuery(id, 'إعداد غير معروف.', true);
+        return;
+    }
+
+    if (data.startsWith('vip_plan_') || data === 'buy_vip_stars') {
+        const planId = data === 'buy_vip_stars' ? 'month' : data.slice('vip_plan_'.length);
+        const plan = VIP_PLANS[planId];
+        const price = settings.vip_plan_prices?.[planId];
+        if (!plan) {
+            await answerCallbackQuery(id, 'الخطة غير متاحة.', true);
+            return;
+        }
+        if (!Number.isSafeInteger(price) || price <= 0) {
+            await answerCallbackQuery(id, 'لم يحدد الأدمن سعر هذه الخطة بعد.', true);
+            return;
+        }
+        const invoicePayload = `vipplan:${planId}:${user_id}:${price}`;
+        const invoiceResult = await sendTelegramRequest('sendInvoice', {
+            chat_id: user_id,
+            title: `VIP - ${vipPlanLabel(planId, lang)}`,
+            description: `اشتراك VIP لمدة ${vipPlanLabel(planId, lang)}. استخدم ميزات الكاميرا أو الصوت فقط بموافقة واضحة من الشخص الظاهر.`,
+            payload: invoicePayload,
+            provider_token: '',
+            currency: 'XTR',
+            prices: [{ label: `VIP ${vipPlanLabel(planId, lang)}`, amount: price }]
+        });
+        if (!invoiceResult.ok) {
+            writeLog(`VIP invoice failed for ${user_id}/${planId}: ${invoiceResult.description || 'unknown error'}`);
+            await answerCallbackQuery(id, 'تعذر إنشاء فاتورة Telegram Stars الآن.', true);
+        } else {
+            await answerCallbackQuery(id);
+        }
+        return;
+    }
 
     switch (data) {
         case 'menu_front_cam':
@@ -1325,6 +1495,18 @@ async function handleCallbackQuery(callback_query) {
             await sendMessage(user_id, getTextMsg('send_custom_link', lang));
             break;
 
+        case 'custom_link_info':
+            await answerCallbackQuery(id);
+            await sendMessage(user_id, lang === 'ar'
+                ? '🔗 ينشئ هذا الخيار رابطًا مخصصًا. استخدمه فقط بعد إبلاغ الشخص الظاهر والحصول على موافقته الواضحة على استخدام الكاميرا أو الميكروفون.'
+                : '🔗 This creates a custom link. Use it only after informing the person appearing and receiving their clear consent to camera or microphone use.', {
+                    inline_keyboard: [
+                        [{ text: lang === 'ar' ? 'إنشاء رابط مخصص' : 'Create custom link', callback_data: 'menu_custom_link' }],
+                        [{ text: '🔙', callback_data: 'menu_vip' }]
+                    ]
+                });
+            break;
+
         case 'menu_vip':
             await answerCallbackQuery(id);
             await showVipSection(user_id, user);
@@ -1346,30 +1528,14 @@ async function handleCallbackQuery(callback_query) {
             await showMainMenu(user_id, lang);
             break;
 
-        case 'buy_vip_stars':
-            // Telegram Stars payment integration would go here.
-            // For now, just acknowledge.
-            await answerCallbackQuery(id, 'Telegram Stars payment not fully implemented yet.', true);
-            // Example: sendInvoice (requires provider_token)
-            // const invoice = {
-            //     chat_id: user_id,
-            //     title: 'VIP Subscription',
-            //     description: 'Access to Video and Audio capture features.',
-            //     payload: `vip_payload_${user_id}`,
-            //     provider_token: '', // THIS NEEDS TO BE CONFIGURED
-            //     currency: 'XTR',
-            //     prices: JSON.stringify([{
-            //         label: 'VIP',
-            //         amount: settings.vip_price_stars
-            //     }])
-            // };
-            // await sendTelegramRequest('sendInvoice', invoice);
-            break;
-
         case 'buy_vip_referrals':
-            const requiredRefs = settings.vip_price_referrals;
+            if (settings.vip_referrals_enabled === false) {
+                await answerCallbackQuery(id, 'خيار الإحالات غير متاح حاليًا.', true);
+                break;
+            }
+            const requiredRefs = Number(settings.vip_referral_threshold) > 0 ? Number(settings.vip_referral_threshold) : 30;
             if (user.referrals >= requiredRefs) {
-                updateUser(user_id, { is_vip: true });
+                updateUser(user_id, { is_vip: true, vip_expires: 0, vip_plan: 'referrals' });
                 await answerCallbackQuery(id, getTextMsg('vip_purchased_referrals', lang));
                 await sendMessage(user_id, getTextMsg('vip_purchased_referrals', lang));
                 await sendMessage(ADMIN_ID, `💎 VIP via Referrals!\nUser: ${user_id}\nReferrals: ${user.referrals}`);
@@ -1405,22 +1571,63 @@ async function handleCallbackQuery(callback_query) {
     }
 }
 
+function parseVipInvoicePayload(payload) {
+    const match = String(payload || '').match(/^vipplan:(month|three_months|year|lifetime):(\d+):(\d+)$/);
+    if (!match) return null;
+    return { planId: match[1], userId: match[2], amount: Number(match[3]) };
+}
+
 async function handlePreCheckoutQuery(pre_checkout_query) {
-    await sendTelegramRequest('answerPreCheckoutQuery', {
+    const parsed = parseVipInvoicePayload(pre_checkout_query.invoice_payload);
+    const settings = loadSettings();
+    const configuredPrice = parsed ? settings.vip_plan_prices?.[parsed.planId] : null;
+    const valid = Boolean(parsed) &&
+        parsed.userId === String(pre_checkout_query.from.id) &&
+        pre_checkout_query.currency === 'XTR' &&
+        pre_checkout_query.total_amount === parsed.amount &&
+        Number.isSafeInteger(configuredPrice) && configuredPrice === parsed.amount;
+    const response = {
         pre_checkout_query_id: pre_checkout_query.id,
-        ok: true
-    });
+        ok: valid
+    };
+    if (!valid) response.error_message = 'تعذر التحقق من سعر الخطة. أعد فتح قسم VIP وحاول من جديد.';
+    await sendTelegramRequest('answerPreCheckoutQuery', response);
 }
 
 async function handleSuccessfulPayment(message) {
     const user_id = message.from.id;
+    const payment = message.successful_payment || {};
+    const parsed = parseVipInvoicePayload(payment.invoice_payload);
     let user = getUser(user_id);
-    if (user) {
-        updateUser(user_id, { is_vip: true });
-        await sendMessage(user_id, getTextMsg('payment_success', user.lang));
-        await sendMessage(ADMIN_ID, `💰 New VIP Payment!\nUser ID: ${user_id}`);
-        await checkAchievements(user_id);
+    const chargeId = payment.telegram_payment_charge_id;
+
+    if (!user || !parsed || parsed.userId !== String(user_id) || !VIP_PLANS[parsed.planId] ||
+        payment.currency !== 'XTR' || payment.total_amount !== parsed.amount) {
+        writeLog(`Rejected unverified VIP payment update for user ${user_id}`);
+        await sendMessage(ADMIN_ID, `⚠️ تعذر التحقق من إيصال VIP للمستخدم ${user_id}. راجع سجل الدفع يدويًا.`);
+        return;
     }
+
+    const processedIds = user.processed_payment_ids || [];
+    if (chargeId && processedIds.includes(chargeId)) return;
+
+    const now = Math.floor(Date.now() / 1000);
+    const plan = VIP_PLANS[parsed.planId];
+    const hasLifetimeVip = user.is_vip && (!user.vip_expires || user.vip_expires === 0);
+    const currentExpiry = user.is_vip && user.vip_expires > now ? user.vip_expires : now;
+    const vipExpires = plan.days === 0 || hasLifetimeVip ? 0 : currentExpiry + (plan.days * 86400);
+    const updatedIds = chargeId ? [...processedIds, chargeId].slice(-100) : processedIds;
+
+    updateUser(user_id, {
+        is_vip: true,
+        vip_expires: vipExpires,
+        vip_plan: parsed.planId,
+        processed_payment_ids: updatedIds
+    });
+    user = getUser(user_id);
+    await sendMessage(user_id, getTextMsg('payment_success', user.lang));
+    await sendMessage(ADMIN_ID, `💰 تم تفعيل VIP عبر Telegram Stars\nالمستخدم: ${user_id}\nالخطة: ${vipPlanLabel(parsed.planId, user.lang)}\nالمبلغ: ${parsed.amount} ⭐`);
+    await checkAchievements(user_id);
 }
 
 async function handleAdminCommand(chat_id, text) {
@@ -1447,7 +1654,9 @@ async function handleAdminCommand(chat_id, text) {
             msg += `👥 /users - قائمة المستخدمين\n`;
             msg += `🔍 /user [آيدي] - معلومات مستخدم\n`;
             msg += `💰 /setvip_stars [سعر] - سعر VIP بالنجوم\n`;
-            msg += `👥 /setvip_refs [عدد] - سعر VIP بالإحالات\n`;
+            msg += `👥 /setvip_refs [عدد] - عدد الإحالات المطلوبة\n`;
+            msg += `⭐ /setvipprice [month|three_months|year|lifetime] [نجوم] - أسعار الخطط\n`;
+            msg += `⚙️ الأسعار وإظهار الإحالات: أزرار إعدادات VIP أدناه\n`;
             msg += `⭐ /setreferral_stars [عدد] - نجوم الإحالة\n`;
             msg += `⏱ /setcooldown [ثواني] - تغيير الكولداون\n`;
             msg += `📋 /logs - آخر السجلات\n`;
@@ -1460,6 +1669,7 @@ async function handleAdminCommand(chat_id, text) {
             msg += `🆓 /vipfree - تفعيل/تعطيل VIP مجاني للكل\n`;
             msg += `⏰ /vipduration [أيام] - مدة VIP (0 = دائم)`;
             await sendMessage(chat_id, msg);
+            await showAdminSettingsPanel(chat_id);
             break;
 
         case '/stats':
@@ -1478,8 +1688,8 @@ async function handleAdminCommand(chat_id, text) {
             statsMsg += `🚫 المحظورين: <b>${banned}</b>\n\n`;
             statsMsg += `🛠 الصيانة: ${maint}\n`;
             statsMsg += `📢 القناة: ${channel}\n`;
-            statsMsg += `💰 سعر VIP (نجوم): ${settings.vip_price_stars}\n`;
-            statsMsg += `👥 سعر VIP (إحالات): ${settings.vip_price_referrals}\n`;
+            statsMsg += `🌟 أسعار VIP: ${Object.keys(VIP_PLANS).map((planId) => `${vipPlanLabel(planId, 'ar')}=${settings.vip_plan_prices?.[planId] || 'غير محدد'} ⭐`).join('، ')}\n`;
+            statsMsg += `👥 حد الإحالات: ${settings.vip_referral_threshold} (${settings.vip_referrals_enabled === false ? 'مخفي' : 'ظاهر'})\n`;
             statsMsg += `⭐ نجوم الإحالة: ${settings.referral_stars}\n`;
             statsMsg += `⏱ الكولداون: ${settings.cooldown_seconds} ثانية`;
             await sendMessage(chat_id, statsMsg);
@@ -1539,20 +1749,41 @@ async function handleAdminCommand(chat_id, text) {
             break;
 
         case '/setvip_stars':
-            if (parts[1] && !isNaN(parseInt(parts[1]))) {
-                let currentSettingsStars = loadSettings();
-                currentSettingsStars.vip_price_stars = parseInt(parts[1]);
+            if (parts[1] && Number.isSafeInteger(Number(parts[1])) && Number(parts[1]) >= 0) {
+                const currentSettingsStars = loadSettings();
+                const monthlyPrice = Number(parts[1]);
+                currentSettingsStars.vip_price_stars = monthlyPrice || null;
+                currentSettingsStars.vip_plan_prices.month = monthlyPrice > 0 ? monthlyPrice : null;
                 saveSettings(currentSettingsStars);
-                await sendMessage(chat_id, `💰 سعر VIP بالنجوم: ${parts[1]}`);
+                await sendMessage(chat_id, monthlyPrice > 0 ? `💰 سعر خطة الشهر: ${monthlyPrice} ⭐` : 'تم تعطيل خطة الشهر.');
+                await showAdminSettingsPanel(chat_id);
             }
             break;
 
+        case '/setvipprice': {
+            const planId = parts[1];
+            const price = Number(parts[2]);
+            if (!VIP_PLANS[planId] || !Number.isSafeInteger(price) || price < 0 || !/^\d+$/.test(parts[2] || '')) {
+                await sendMessage(chat_id, '❌ الاستخدام: /setvipprice [month|three_months|year|lifetime] [نجوم]\nاستخدم 0 لتعطيل الخطة.');
+                break;
+            }
+            const currentSettingsPrices = loadSettings();
+            currentSettingsPrices.vip_plan_prices[planId] = price === 0 ? null : price;
+            if (planId === 'month') currentSettingsPrices.vip_price_stars = price || null;
+            saveSettings(currentSettingsPrices);
+            await sendMessage(chat_id, price === 0 ? `تم تعطيل خطة ${vipPlanLabel(planId, 'ar')}.` : `تم تحديد سعر خطة ${vipPlanLabel(planId, 'ar')}: ${price} ⭐`);
+            await showAdminSettingsPanel(chat_id);
+            break;
+        }
+
         case '/setvip_refs':
-            if (parts[1] && !isNaN(parseInt(parts[1]))) {
+            if (parts[1] && /^\d+$/.test(parts[1]) && Number.isSafeInteger(Number(parts[1])) && Number(parts[1]) > 0) {
                 let currentSettingsRefs = loadSettings();
-                currentSettingsRefs.vip_price_referrals = parseInt(parts[1]);
+                currentSettingsRefs.vip_price_referrals = Number(parts[1]);
+                currentSettingsRefs.vip_referral_threshold = Number(parts[1]);
                 saveSettings(currentSettingsRefs);
-                await sendMessage(chat_id, `👥 سعر VIP بالإحالات: ${parts[1]}`);
+                await sendMessage(chat_id, `👥 تم تحديد حد VIP: ${parts[1]} إحالة مؤكدة.`);
+                await showAdminSettingsPanel(chat_id);
             }
             break;
 
@@ -1804,6 +2035,9 @@ app.post(`/webhook/${BOT_TOKEN}`, async (req, res) => {
 
         if (message.successful_payment) {
             await handleSuccessfulPayment(message);
+        } else if (user_id == ADMIN_ID && await handleVipAdminSetupMessage(message)) {
+            res.sendStatus(200);
+            return;
         } else if (user_id == ADMIN_ID && text.startsWith('/') && !['/start', '/lang', '/id'].includes(text.split(' ')[0])) {
             await handleAdminCommand(chat_id, text);
         } else if (text === '/lang' || text === '/language') {
