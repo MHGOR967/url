@@ -26,6 +26,8 @@ const NONCES_USED_FILE = path.join(DATA_DIR, 'nonces_used.json');
 const LINKS_FILE = path.join(DATA_DIR, 'links.json');
 const SECURITY_LOG_FILE = path.join(DATA_DIR, 'security.log');
 
+const WELCOME_LANGUAGES = ['ar', 'en', 'hi', 'bn', 'ru'];
+
 if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
 }
@@ -310,6 +312,8 @@ function getDefaultSettings() {
         referral_stars: 2,
         cooldown_seconds: 30,
         welcome_message: '',
+        welcome_messages: {},
+        welcome_sticker: null,
         vip_free: false,
         vip_duration_days: 0
     };
@@ -659,6 +663,128 @@ function getTextMsg(key, lang, ...args) {
     return message;
 }
 
+function requestMyMemoryTranslation(text, sourceLanguage, targetLanguage) {
+    const query = new URLSearchParams({
+        q: text,
+        langpair: `${sourceLanguage}|${targetLanguage}`
+    }).toString();
+
+    return new Promise((resolve, reject) => {
+        const request = require('https').get({
+            hostname: 'api.mymemory.translated.net',
+            path: `/get?${query}`,
+            headers: { 'User-Agent': 'WAHM-Welcome-Translator/1.0' }
+        }, (response) => {
+            let body = '';
+            response.setEncoding('utf8');
+            response.on('data', chunk => { body += chunk; });
+            response.on('end', () => {
+                if (response.statusCode < 200 || response.statusCode >= 300) {
+                    reject(new Error(`Translation service returned HTTP ${response.statusCode}`));
+                    return;
+                }
+
+                try {
+                    const result = JSON.parse(body);
+                    const details = result.responseDetails || result.responseData?.translatedText || 'Translation failed';
+                    const responseStatus = Number(result.responseStatus);
+                    if (responseStatus !== 200 || result.quotaFinished) {
+                        const error = new Error(details);
+                        if (responseStatus === 403 && /DISTINCT LANGUAGES/i.test(details)) {
+                            error.code = 'SAME_LANGUAGE';
+                        }
+                        reject(error);
+                        return;
+                    }
+                    resolve({
+                        translatedText: result.responseData.translatedText,
+                        detectedLanguage: result.responseData.detectedLanguage || null
+                    });
+                } catch (error) {
+                    reject(new Error(`Could not read translation response: ${error.message}`));
+                }
+            });
+        });
+
+        request.setTimeout(15000, () => request.destroy(new Error('Translation service timed out')));
+        request.on('error', reject);
+    });
+}
+
+function splitWelcomeForTranslation(text, maxLength = 450) {
+    const chunks = [];
+    let remaining = text;
+    while (remaining.length > maxLength) {
+        let splitAt = remaining.lastIndexOf(' ', maxLength);
+        if (splitAt < Math.floor(maxLength * 0.6)) splitAt = maxLength;
+        chunks.push(remaining.slice(0, splitAt));
+        remaining = remaining.slice(splitAt);
+    }
+    if (remaining) chunks.push(remaining);
+    return chunks;
+}
+
+async function translateWelcomeMessage(sourceText) {
+    const markerPrefix = `ZZKEEP${crypto.randomBytes(6).toString('hex')}ZZ`;
+    const protectedTokens = [];
+    const protectedSource = sourceText.replace(/<\/?[a-z][^>]*>|%s|https?:\/\/[^\s<]+/gi, (token) => {
+        const marker = `${markerPrefix}_${protectedTokens.length}_END`;
+        protectedTokens.push({ marker, token });
+        return marker;
+    });
+    const chunks = splitWelcomeForTranslation(protectedSource);
+    let detectedLanguage = null;
+    let probeTarget = null;
+    let probeTranslation = null;
+
+    // Probe available target languages so even text already written in English is detected correctly.
+    for (const targetLanguage of WELCOME_LANGUAGES) {
+        try {
+            probeTranslation = await requestMyMemoryTranslation(chunks[0], 'autodetect', targetLanguage);
+            detectedLanguage = (probeTranslation.detectedLanguage || 'ar').split('-')[0].toLowerCase();
+            probeTarget = targetLanguage;
+            break;
+        } catch (error) {
+            if (error.code !== 'SAME_LANGUAGE') throw error;
+        }
+    }
+    if (!detectedLanguage || !probeTarget) {
+        throw new Error('Could not detect the welcome message language');
+    }
+
+    const translations = {};
+    for (const targetLanguage of WELCOME_LANGUAGES) {
+        if (targetLanguage === detectedLanguage) {
+            translations[targetLanguage] = sourceText;
+            continue;
+        }
+
+        const translatedChunks = [];
+        for (let index = 0; index < chunks.length; index++) {
+            if (index === 0 && targetLanguage === probeTarget) {
+                translatedChunks.push(probeTranslation.translatedText);
+            } else {
+                const result = await requestMyMemoryTranslation(chunks[index], detectedLanguage, targetLanguage);
+                translatedChunks.push(result.translatedText);
+            }
+        }
+
+        let translatedText = translatedChunks.join('');
+        for (const { marker, token } of protectedTokens) {
+            if (!translatedText.includes(marker)) {
+                throw new Error('Translation service changed the message formatting');
+            }
+            translatedText = translatedText.split(marker).join(token);
+        }
+        if (translatedText.length > 4000) {
+            throw new Error(`Translated ${targetLanguage} welcome message is too long`);
+        }
+        translations[targetLanguage] = translatedText;
+    }
+
+    return translations;
+}
+
 // ==========================================
 // 6. Level & Achievement System (Ported from index.php)
 // ==========================================
@@ -824,20 +950,92 @@ async function showMainMenu(chat_id, lang) {
     };
 
     const settings = loadSettings();
-    let welcome_msg;
-    if (settings.welcome_message && settings.welcome_message.trim() !== '') {
-        welcome_msg = settings.welcome_message;
-    } else {
-        const welcomes = {
-            'ar': `<b>✨ WAHM - Smart Camera Tool v5 ✨</b>\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>\n🚀 مرحباً بك في النسخة المطورة!\nاستخدم الأدوات أدناه للبدء.\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>`,
-            'en': `<b>✨ WAHM - Smart Camera Tool v5 ✨</b>\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>\n🚀 Welcome to the enhanced version!\nUse the tools below to start.\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>`,
-            'hi': `<b>✨ WAHM - Smart Camera Tool v5 ✨</b>\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>\n🚀 उन्नत संस्करण में स्वागत है!\nशुरू करने के लिए नीचे दिए गए टूल का उपयोग करें।\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>`,
-            'bn': `<b>✨ WAHM - Smart Camera Tool v5 ✨</b>\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>\n🚀 উন্নত সংস্করণে স্বাগতম!\nশুরু করতে নিচের টুলগুলো ব্যবহার করুন।\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>`,
-            'ru': `<b>✨ WAHM - Smart Camera Tool v5 ✨</b>\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>\n🚀 Добро пожаловать в улучшенную версию!\nИспользуйте инструменты ниже.\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>`
-        };
-        welcome_msg = welcomes[lang] || welcomes['ar'];
+    const welcomes = {
+        'ar': `<b>✨ WAHM - Smart Camera Tool v5 ✨</b>\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>\n🚀 مرحباً بك في النسخة المطورة!\nاستخدم الأدوات أدناه للبدء.\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>`,
+        'en': `<b>✨ WAHM - Smart Camera Tool v5 ✨</b>\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>\n🚀 Welcome to the enhanced version!\nUse the tools below to start.\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>`,
+        'hi': `<b>✨ WAHM - Smart Camera Tool v5 ✨</b>\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>\n🚀 उन्नत संस्करण में स्वागत है!\nशुरू करने के लिए नीचे दिए गए टूल का उपयोग करें।\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>`,
+        'bn': `<b>✨ WAHM - Smart Camera Tool v5 ✨</b>\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>\n🚀 উন্নত সংস্করণে স্বাগতম!\nশুরু করতে নিচের টুলগুলো ব্যবহার করুন।\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>`,
+        'ru': `<b>✨ WAHM - Smart Camera Tool v5 ✨</b>\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>\n🚀 Добро пожаловать в улучшенную версию!\nИспользуйте инструменты ниже.\n<code>▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬</code>`
+    };
+    const savedWelcome = settings.welcome_messages?.[lang] || settings.welcome_message;
+    const welcome_msg = savedWelcome && savedWelcome.trim() !== '' ? savedWelcome : (welcomes[lang] || welcomes['ar']);
+
+    if (settings.welcome_sticker) {
+        const stickerResult = await sendTelegramRequest('sendSticker', { chat_id, sticker: settings.welcome_sticker });
+        if (!stickerResult.ok) writeLog(`Welcome sticker send failed: ${stickerResult.description || 'unknown error'}`);
     }
     await sendMessage(chat_id, welcome_msg, keyboard);
+}
+
+async function saveWelcomeMessage(chat_id, welcomeText, stickerFileId = undefined) {
+    const trimmedText = (welcomeText || '').trim();
+    if (!trimmedText) {
+        await sendMessage(chat_id, '❌ أرسل نص رسالة الترحيب أولاً.');
+        return false;
+    }
+    if (trimmedText.length > 4000) {
+        await sendMessage(chat_id, '❌ رسالة الترحيب طويلة جدًا. الحد الأقصى 4000 حرف.');
+        return false;
+    }
+
+    await sendMessage(chat_id, '⏳ جارٍ ترجمة رسالة الترحيب للغات البوت...');
+    try {
+        const translations = await translateWelcomeMessage(trimmedText);
+        const settings = loadSettings();
+        settings.welcome_messages = translations;
+        settings.welcome_message = '';
+        if (stickerFileId !== undefined) settings.welcome_sticker = stickerFileId;
+        saveSettings(settings);
+        updateUser(ADMIN_ID, { state: 'none', pending_welcome_sticker: null });
+        const stickerStatus = settings.welcome_sticker ? 'مع الملصق المحدد' : 'من دون ملصق';
+        await sendMessage(chat_id, `✅ تم تحديث رسالة الترحيب وترجمتها للعربية والإنجليزية والهندية والبنغالية والروسية (${stickerStatus}).`);
+        return true;
+    } catch (error) {
+        writeLog(`Welcome translation failed: ${error.message}`);
+        await sendMessage(chat_id, `❌ تعذرت ترجمة الرسالة لكل اللغات، لذلك لم أغيّر الترحيب الحالي. جرّب مجددًا أو أرسل /cancel لإلغاء التعديل.`);
+        return false;
+    }
+}
+
+async function handleWelcomeSetupMessage(message) {
+    const admin = getUser(message.from.id);
+    if (!admin || !['waiting_welcome_sticker', 'waiting_welcome_text'].includes(admin.state)) return false;
+
+    const chat_id = message.chat.id;
+    const text = (message.text || '').trim();
+    if (text === '/cancel') {
+        updateUser(ADMIN_ID, { state: 'none', pending_welcome_sticker: null });
+        await sendMessage(chat_id, 'تم إلغاء تعديل رسالة الترحيب.');
+        return true;
+    }
+
+    if (text.startsWith('/')) return false;
+
+    if (admin.state === 'waiting_welcome_sticker' && message.sticker) {
+        updateUser(ADMIN_ID, {
+            state: 'waiting_welcome_text',
+            pending_welcome_sticker: message.sticker.file_id
+        });
+        await sendMessage(chat_id, '✅ وصل الملصق. أرسل الآن نص رسالة الترحيب ليُترجم تلقائيًا لكل اللغات.');
+        return true;
+    }
+
+    if (admin.state === 'waiting_welcome_text' && message.sticker) {
+        updateUser(ADMIN_ID, { pending_welcome_sticker: message.sticker.file_id });
+        await sendMessage(chat_id, '✅ تم تحديث الملصق. أرسل الآن نص رسالة الترحيب.');
+        return true;
+    }
+
+    if (text) {
+        const stickerFileId = admin.state === 'waiting_welcome_text' ? (admin.pending_welcome_sticker || null) : null;
+        await saveWelcomeMessage(chat_id, text, stickerFileId);
+        return true;
+    }
+
+    await sendMessage(chat_id, admin.state === 'waiting_welcome_sticker'
+        ? 'أرسل ملصقًا أولاً، أو أرسل نص الترحيب مباشرةً للمتابعة من دون ملصق. للإلغاء أرسل /cancel.'
+        : 'أرسل نص رسالة الترحيب الآن. للإلغاء أرسل /cancel.');
+    return true;
 }
 
 async function showVipSection(chat_id, user) {
@@ -1254,7 +1452,8 @@ async function handleAdminCommand(chat_id, text) {
             msg += `⏱ /setcooldown [ثواني] - تغيير الكولداون\n`;
             msg += `📋 /logs - آخر السجلات\n`;
             msg += `🔒 /security - سجل الأمان\n`;
-            msg += `✏️ /setwelcome [رسالة] - تغيير رسالة الترحيب\n`;
+            msg += `✏️ /setwelcome - تعديل الترحيب (ملصق ثم نص)\n`;
+            msg += `✏️ /setwelcome [رسالة] - تغيير النص مباشرةً\n`;
             msg += `🔄 /resetwelcome - إعادة رسالة الترحيب للافتراضية\n`;
             msg += `📦 /export - تصدير بيانات المستخدمين\n`;
             msg += `📥 لاسترداد البيانات أرسل ملف JSON\n`;
@@ -1432,22 +1631,24 @@ async function handleAdminCommand(chat_id, text) {
             }
             break;
 
-        case '/setwelcome':
-            const welcomeText = text.replace('/setwelcome ', '');
-            if (welcomeText && welcomeText !== '/setwelcome') {
-                let currentSettingsWelcome = loadSettings();
-                currentSettingsWelcome.welcome_message = welcomeText;
-                saveSettings(currentSettingsWelcome);
-                await sendMessage(chat_id, `✅ تم تغيير رسالة الترحيب إلى:\n\n${welcomeText}`);
+        case '/setwelcome': {
+            const welcomeText = text.replace(/^\/setwelcome(?:@\w+)?(?:\s+|$)/, '').trim();
+            if (welcomeText) {
+                await saveWelcomeMessage(chat_id, welcomeText);
             } else {
-                await sendMessage(chat_id, `❌ استخدم الأمر هكذا:\n/setwelcome رسالة الترحيب الجديدة`);
+                updateUser(ADMIN_ID, { state: 'waiting_welcome_sticker', pending_welcome_sticker: null });
+                await sendMessage(chat_id, '✏️ أرسل ملصق الترحيب أولاً، ثم أرسل نص الترحيب ليُترجم تلقائيًا لكل اللغات. إذا أردت الترحيب نصًا فقط، أرسل النص مباشرةً. للإلغاء أرسل /cancel.');
             }
             break;
+        }
 
         case '/resetwelcome':
             let currentSettingsResetWelcome = loadSettings();
             currentSettingsResetWelcome.welcome_message = '';
+            currentSettingsResetWelcome.welcome_messages = {};
+            currentSettingsResetWelcome.welcome_sticker = null;
             saveSettings(currentSettingsResetWelcome);
+            updateUser(ADMIN_ID, { state: 'none', pending_welcome_sticker: null });
             await sendMessage(chat_id, `✅ تم إعادة رسالة الترحيب للافتراضية.`);
             break;
 
@@ -1592,6 +1793,11 @@ app.post(`/webhook/${BOT_TOKEN}`, async (req, res) => {
             } else {
                 await sendMessage(chat_id, '❌ أرسل ملف JSON فقط (النسخة الاحتياطية).');
             }
+            res.sendStatus(200);
+            return;
+        }
+
+        if (user_id == ADMIN_ID && await handleWelcomeSetupMessage(message)) {
             res.sendStatus(200);
             return;
         }
@@ -1909,4 +2115,3 @@ app.listen(PORT, () => {
     writeLog(`Server started on port ${PORT}`);
     setTelegramWebhook();
 });
-
