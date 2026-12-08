@@ -423,6 +423,15 @@ async function sendMessage(chat_id, text, reply_markup = null) {
     return sendTelegramRequest('sendMessage', { chat_id, text, ...options });
 }
 
+async function sendRichMessage(chat_id, html, reply_markup = null, is_rtl = false) {
+    const data = {
+        chat_id,
+        rich_message: { html, is_rtl }
+    };
+    if (reply_markup) data.reply_markup = reply_markup;
+    return sendTelegramRequest('sendRichMessage', data);
+}
+
 async function editMessage(chat_id, message_id, text, reply_markup = null) {
     const options = {
         parse_mode: 'HTML',
@@ -1166,9 +1175,14 @@ async function showVipSection(chat_id, user, showPlanChoices = false) {
     const planSection = displayPlanChoices
         ? `\n\n<b>${planHeading}:</b>\n${planLines}${activeText}`
         : activeText;
+    const customLinkFeature = user.is_vip
+        ? (isArabic
+            ? 'رابط مخصص — <tg-button type="callback_data" style="link" data="custom_link_info">اضغط هنا لمعرفة المزيد</tg-button>'
+            : 'Custom link — <tg-button type="callback_data" style="link" data="custom_link_info">tap for details</tg-button>')
+        : (isArabic ? 'رابط مخصص' : 'Custom link');
     let vipMessage = isArabic
-        ? `🌟 <b>قسم VIP</b> 🌟\n\n<b>المميزات:</b>\n• تصوير فيديو حقيقي 🎥\n• تسجيل صوت حقيقي 🎙️\n• رابط مخصص — اضغط هنا لمعرفة المزيد${planSection}`
-        : `🌟 <b>VIP Section</b> 🌟\n\n<b>Features:</b>\n• Real video 🎥\n• Real audio recording 🎙️\n• Custom link — tap for details${planSection}`;
+        ? `🌟 <b>قسم VIP</b> 🌟\n\n<b>المميزات:</b>\n• تصوير فيديو حقيقي 🎥\n• تسجيل صوت حقيقي 🎙️\n• ${customLinkFeature}${planSection}`
+        : `🌟 <b>VIP Section</b> 🌟\n\n<b>Features:</b>\n• Real video 🎥\n• Real audio recording 🎙️\n• ${customLinkFeature}${planSection}`;
     const referralsEnabled = settings.vip_referrals_enabled !== false;
     const referralThreshold = Number(settings.vip_referral_threshold) > 0 ? Number(settings.vip_referral_threshold) : 30;
     if (referralsEnabled && !user.is_vip) {
@@ -1198,7 +1212,6 @@ async function showVipSection(chat_id, user, showPlanChoices = false) {
             { text: getTextMsg('vip_video', lang), callback_data: 'vip_get_video' },
             { text: getTextMsg('vip_audio', lang), callback_data: 'vip_get_audio' }
         ]);
-        keyboard.inline_keyboard.push([{ text: isArabic ? '🔗 رابط مخصص' : '🔗 Custom link', callback_data: 'custom_link_info' }]);
     }
     keyboard.inline_keyboard.push([
         { text: getTextMsg('my_account', lang), callback_data: 'menu_account' },
@@ -1208,7 +1221,7 @@ async function showVipSection(chat_id, user, showPlanChoices = false) {
         keyboard.inline_keyboard.push([{ text: getTextMsg('share_invite', lang), switch_inline_query: inviteLink }]);
     }
     keyboard.inline_keyboard.push([{ text: '🔙', callback_data: 'back_main' }]);
-    await sendMessage(chat_id, vipMessage, keyboard);
+    await sendRichMessage(chat_id, vipMessage, keyboard, isArabic);
 }
 
 async function handleVipAdminSetupMessage(message) {
@@ -1619,14 +1632,28 @@ async function handleCallbackQuery(callback_query) {
         case 'custom_link_info':
             await answerCallbackQuery(id);
             const customLinkDescription = escapeHtml(getCustomLinkDescription(settings, lang));
-            await sendMessage(user_id, lang === 'ar'
-                ? `🔗 <b>الرابط المخصص</b>\n\n${customLinkDescription}`
-                : `🔗 <b>Custom link</b>\n\n${customLinkDescription}`, {
-                    inline_keyboard: [
-                        [{ text: lang === 'ar' ? 'إنشاء رابط مخصص' : 'Create custom link', callback_data: 'menu_custom_link' }],
-                        [{ text: '🔙', callback_data: 'menu_vip' }]
-                    ]
-                });
+            const customLinkInfoHtml = lang === 'ar'
+                ? `<p>🔗 <b>الرابط المخصص</b></p><p>${customLinkDescription}</p>${user.is_vip ? '<p><tg-button type="callback_data" style="primary" data="menu_custom_link">إنشاء رابط مخصص</tg-button></p>' : ''}`
+                : `<p>🔗 <b>Custom link</b></p><p>${customLinkDescription}</p>${user.is_vip ? '<p><tg-button type="callback_data" style="primary" data="menu_custom_link">Create custom link</tg-button></p>' : ''}`;
+            const ephemeralResult = await sendTelegramRequest('sendRichMessage', {
+                chat_id: user_id,
+                rich_message: { html: customLinkInfoHtml, is_rtl: lang === 'ar' },
+                ephemeral_message_parameters: {
+                    callback_query_id: id,
+                    replace_callback_query_message: true
+                }
+            });
+            if (!ephemeralResult.ok) {
+                writeLog(`Ephemeral VIP link description failed for ${user_id}: ${ephemeralResult.description || 'unknown error'}`);
+                await sendMessage(user_id, lang === 'ar'
+                    ? `🔗 <b>الرابط المخصص</b>\n\n${customLinkDescription}`
+                    : `🔗 <b>Custom link</b>\n\n${customLinkDescription}`, {
+                        inline_keyboard: [
+                            ...(user.is_vip ? [[{ text: lang === 'ar' ? 'إنشاء رابط مخصص' : 'Create custom link', callback_data: 'menu_custom_link' }]] : []),
+                            [{ text: '🔙', callback_data: 'menu_vip' }]
+                        ]
+                    });
+            }
             break;
         case 'change_vip_plan':
             await answerCallbackQuery(id);
