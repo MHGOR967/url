@@ -1124,7 +1124,6 @@ async function showVipSection(chat_id, user) {
     const activeText = user.is_vip
         ? (user.vip_expires ? `\n\n✅ ${isArabic ? 'اشتراكك فعال حتى' : 'Active until'}: ${new Date(user.vip_expires * 1000).toLocaleDateString(lang)}` : `\n\n✅ ${isArabic ? 'اشتراكك فعال بشكل دائم' : 'Your VIP is active for life'}`)
         : '';
-
     let vipMessage = isArabic
         ? `🌟 <b>قسم VIP</b> 🌟\n\n<b>المميزات:</b>\n• تصوير فيديو حقيقي 🎥\n• تسجيل صوت حقيقي 🎙️\n• رابط مخصص — اضغط هنا لمعرفة المزيد\n\n<b>الاشتراكات:</b>\n${planLines}${activeText}`
         : `🌟 <b>VIP Section</b> 🌟\n\n<b>Features:</b>\n• Real video 🎥\n• Real audio recording 🎙️\n• Custom link — tap for details\n\n<b>Subscriptions:</b>\n${planLines}${activeText}`;
@@ -1152,8 +1151,8 @@ async function showVipSection(chat_id, user) {
             { text: getTextMsg('vip_video', lang), callback_data: 'vip_get_video' },
             { text: getTextMsg('vip_audio', lang), callback_data: 'vip_get_audio' }
         ]);
+        keyboard.inline_keyboard.push([{ text: isArabic ? '🔗 رابط مخصص — اضغط هنا لمعرفة المزيد' : '🔗 Custom link — tap for details', callback_data: 'custom_link_info' }]);
     }
-    keyboard.inline_keyboard.push([{ text: isArabic ? '🔗 رابط مخصص — اضغط هنا لمعرفة المزيد' : '🔗 Custom link — tap for details', callback_data: 'custom_link_info' }]);
     keyboard.inline_keyboard.push([
         { text: getTextMsg('my_account', lang), callback_data: 'menu_account' },
         { text: getTextMsg('help', lang), callback_data: 'menu_help' }
