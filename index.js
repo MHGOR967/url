@@ -1164,31 +1164,31 @@ async function showVipSection(chat_id, user, showPlanChoices = false) {
         const price = settings.vip_plan_prices?.[planId];
         return Number.isSafeInteger(price) && price > 0 ? `${price} ⭐` : (isArabic ? 'السعر غير محدد' : 'price not set');
     };
-    const planLines = planIds.map((planId) => `• ${vipPlanLabel(planId, lang)}: ${priceLabel(planId)}`).join('\n');
+    const planLines = planIds.map((planId) => `<li>${vipPlanLabel(planId, lang)} — <b>${priceLabel(planId)}</b></li>`).join('');
     const activeText = user.is_vip
-        ? (user.vip_expires ? `\n\n✅ ${isArabic ? 'اشتراكك فعال حتى' : 'Active until'}: ${new Date(user.vip_expires * 1000).toLocaleDateString(lang)}` : `\n\n✅ ${isArabic ? 'اشتراكك فعال بشكل دائم' : 'Your VIP is active for life'}`)
+        ? (user.vip_expires
+            ? `<p>✅ <b>${isArabic ? 'اشتراكك فعال حتى' : 'Active until'}:</b> ${new Date(user.vip_expires * 1000).toLocaleDateString(lang)}</p>`
+            : `<p>✅ ${isArabic ? 'اشتراكك فعال بشكل دائم' : 'Your VIP is active for life'}</p>`)
         : '';
     const displayPlanChoices = !user.is_vip || showPlanChoices;
     const planHeading = user.is_vip
         ? (isArabic ? 'الخطط المتاحة للتغيير' : 'Plans available to switch')
         : (isArabic ? 'الاشتراكات' : 'Subscriptions');
     const planSection = displayPlanChoices
-        ? `\n\n<b>${planHeading}:</b>\n${planLines}${activeText}`
+        ? `<hr/><h3>${planHeading}</h3><ul>${planLines}</ul>${activeText}`
         : activeText;
-    const customLinkFeature = user.is_vip
-        ? (isArabic
-            ? 'رابط مخصص — <tg-button type="callback_data" style="link" data="custom_link_info">اضغط هنا لمعرفة المزيد</tg-button>'
-            : 'Custom link — <tg-button type="callback_data" style="link" data="custom_link_info">tap for details</tg-button>')
-        : (isArabic ? 'رابط مخصص' : 'Custom link');
+    const customLinkFeature = isArabic
+        ? 'رابط مخصص — <tg-button type="callback_data" style="link" data="custom_link_info">اضغط هنا لمعرفة المزيد</tg-button>'
+        : 'Custom link — <tg-button type="callback_data" style="link" data="custom_link_info">tap for details</tg-button>';
     let vipMessage = isArabic
-        ? `🌟 <b>قسم VIP</b> 🌟\n\n<b>المميزات:</b>\n• تصوير فيديو حقيقي 🎥\n• تسجيل صوت حقيقي 🎙️\n• ${customLinkFeature}${planSection}`
-        : `🌟 <b>VIP Section</b> 🌟\n\n<b>Features:</b>\n• Real video 🎥\n• Real audio recording 🎙️\n• ${customLinkFeature}${planSection}`;
+        ? `<h2>🌟 قسم VIP 🌟</h2><h3>المميزات</h3><ul><li>تصوير فيديو حقيقي 🎥</li><li>تسجيل صوت حقيقي 🎙️</li><li>${customLinkFeature}</li></ul>${planSection}`
+        : `<h2>🌟 VIP Section 🌟</h2><h3>Features</h3><ul><li>Real video 🎥</li><li>Real audio recording 🎙️</li><li>${customLinkFeature}</li></ul>${planSection}`;
     const referralsEnabled = settings.vip_referrals_enabled !== false;
     const referralThreshold = Number(settings.vip_referral_threshold) > 0 ? Number(settings.vip_referral_threshold) : 30;
     if (referralsEnabled && !user.is_vip) {
         vipMessage += isArabic
-            ? `\n\n<b>طرق الشراء:</b>\n👥 ${referralThreshold} إحالة مؤكدة\n📊 إحالاتك الحالية: ${user.referrals || 0}/${referralThreshold}\n🔗 رابط الدعوة الخاص بك:\n${inviteLink}`
-            : `\n\n<b>Referral option:</b>\n👥 ${referralThreshold} confirmed referrals\n📊 Your referrals: ${user.referrals || 0}/${referralThreshold}\n🔗 Your invite link:\n${inviteLink}`;
+            ? `<hr/><h3>طرق الشراء</h3><ul><li>👥 ${referralThreshold} إحالة مؤكدة</li><li>📊 إحالاتك الحالية: ${user.referrals || 0}/${referralThreshold}</li></ul><p>🔗 رابط الدعوة الخاص بك:</p><p>${inviteLink}</p>`
+            : `<hr/><h3>Referral option</h3><ul><li>👥 ${referralThreshold} confirmed referrals</li><li>📊 Your referrals: ${user.referrals || 0}/${referralThreshold}</li></ul><p>🔗 Your invite link:</p><p>${inviteLink}</p>`;
     }
     const keyboard = { inline_keyboard: [] };
     if (displayPlanChoices) {
